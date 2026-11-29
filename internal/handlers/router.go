@@ -122,6 +122,8 @@ func SetupRoutes(r interface {
 
 	// Media, Audio, Video & Web Tools Domain
 	r.Post("/embeddings", mediaH.HandleEmbeddings)
+	r.Post("/multimodal-embeddings", mediaH.HandleEmbeddings)
+	r.Post("/v1/multimodal-embeddings", mediaH.HandleEmbeddings)
 	r.Post("/rerank", mediaH.HandleRerank)
 	// /v1/responses needs model resolution, combos, account fallback and usage
 	// logging, none of which the media passthrough has, so it lives with the
@@ -455,6 +457,8 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 
 	r.Get("/api/keys", dashH.HandleGetApiKeys)
 	r.Post("/api/keys", dashH.HandleCreateApiKey)
+	// Static segment before /api/keys/{id}, which would read "import" as an id.
+	r.Post("/api/keys/import", dashH.HandleImportApiKey)
 	r.Delete("/api/keys/{id}", dashH.HandleDeleteApiKey)
 	r.Put("/api/keys/{id}/toggle", dashH.HandleToggleApiKey)
 	r.Post("/api/keys/{id}/rotate", dashH.HandleRotateApiKey)
@@ -632,6 +636,9 @@ func mountOAuthRoutes(r interface {
 	r.Post("/api/oauth/windsurf/exchange", oauthH.HandleWindsurfExchange)
 	r.Get("/api/oauth/zed/authorize", oauthH.HandleZedAuthorize)
 	r.Post("/api/oauth/zed/exchange", oauthH.HandleZedExchange)
+	r.Get("/api/oauth/autoclaw/authorize", oauthH.HandleAutoclawAuthorize)
+	r.Get("/api/oauth/autoclaw/captcha-config", oauthH.HandleAutoclawCaptchaConfig)
+	r.Post("/api/oauth/autoclaw/exchange", oauthH.HandleAutoclawExchange)
 	r.Post("/api/oauth/device/start", oauthH.HandleDeviceStart)
 	r.Post("/api/oauth/device/poll", oauthH.HandleDevicePoll)
 	r.Post("/api/oauth/cursor/import", oauthH.HandleCursorImport)

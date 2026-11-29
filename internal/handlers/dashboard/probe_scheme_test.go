@@ -1,9 +1,9 @@
 package dashboard
 
 import (
-	"net/http"
-	"net/url"
 	"testing"
+
+	internalproxy "9router/proxy/internal/proxy"
 )
 
 // The pool test endpoint and the request path must agree on which proxy URLs
@@ -62,14 +62,16 @@ func TestPoolProbeSharesSchemeDecision(t *testing.T) {
 			if got == nil {
 				t.Fatal("a dialable proxy must produce a probe transport")
 			}
-			if got.Proxy == nil {
-				t.Fatal("probe transport must carry a proxy func")
+			// The fork's transports keep t.Proxy nil by design and tunnel the
+			// proxy inside DialTLSContext (internal/proxy/utls_dialer.go), so
+			// the assignment is read back from the registry, not the field.
+			if got.Proxy != nil {
+				t.Fatal("fork probe transport must keep t.Proxy nil; the proxy is dialed in DialTLSContext")
 			}
-			u, err := got.Proxy(&http.Request{URL: &url.URL{Scheme: "https", Host: "api.example.invalid"}})
-			if err != nil || u == nil {
-				t.Fatalf("proxy func: %v", err)
+			if got.DialTLSContext == nil {
+				t.Fatal("probe transport must carry the uTLS dialer")
 			}
-			if u.String() != tt.target {
+			if u := internalproxy.TransportProxyURL(got); u != tt.target {
 				t.Errorf("dials %q, want %q", u, tt.target)
 			}
 			// The SSRF dialer must survive: a probe without it would reach a

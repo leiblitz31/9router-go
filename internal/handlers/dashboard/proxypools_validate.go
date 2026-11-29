@@ -26,15 +26,17 @@ const (
 	proxyPoolTypeCloudflare proxyPoolType = "cloudflare"
 	proxyPoolTypeDeno       proxyPoolType = "deno"
 	proxyPoolTypeNetlify    proxyPoolType = "netlify"
+	proxyPoolTypeDoH        proxyPoolType = "doh"
 
-	validProxyPoolTypesList = "http, socks5, vercel, cloudflare, deno, netlify"
+	validProxyPoolTypesList = "http, socks5, vercel, cloudflare, deno, netlify, doh"
 )
 
 func parseProxyPoolType(raw string) (proxyPoolType, bool) {
 	t := proxyPoolType(strings.ToLower(strings.TrimSpace(raw)))
 	switch t {
 	case proxyPoolTypeHTTP, proxyPoolTypeSOCKS5, proxyPoolTypeVercel,
-		proxyPoolTypeCloudflare, proxyPoolTypeDeno, proxyPoolTypeNetlify:
+		proxyPoolTypeCloudflare, proxyPoolTypeDeno, proxyPoolTypeNetlify,
+		proxyPoolTypeDoH:
 		return t, true
 	default:
 		return "", false
@@ -398,32 +400,47 @@ func buildUpdateProxyPoolMap(req updateProxyPoolRequest, existing *db.ProxyPool)
 	}
 
 	if req.ProxyURL != nil || req.URLs != nil {
-		var pURL string
-		var urls []string
-		if req.ProxyURL != nil {
-			pURL = strings.TrimSpace(*req.ProxyURL)
-			if pURL == "" {
-				return nil, &fieldValidationError{Field: "proxyUrl", Reason: "must not be empty"}
+		// A doh pool's urls are resolver specs, not proxy addresses: store
+		// them verbatim (blank entries dropped) instead of parsing a scheme
+		// and host out of "cloudflare" or "google".
+		if effectiveType == proxyPoolTypeDoH {
+			var specs []string
+			if req.URLs != nil {
+				specs = cleanResolverSpecs(*req.URLs)
 			}
-		}
-		if req.URLs != nil {
-			if len(*req.URLs) == 0 {
-				return nil, &fieldValidationError{Field: "urls", Reason: "must contain a proxy URL"}
+			if len(specs) == 0 {
+				return nil, &fieldValidationError{Field: "urls", Reason: "must contain at least one resolver"}
 			}
-			urls = *req.URLs
+			updates["urls"] = specs
+			updates["proxyUrl"] = ""
+		} else {
+			var pURL string
+			var urls []string
+			if req.ProxyURL != nil {
+				pURL = strings.TrimSpace(*req.ProxyURL)
+				if pURL == "" {
+					return nil, &fieldValidationError{Field: "proxyUrl", Reason: "must not be empty"}
+				}
+			}
+			if req.URLs != nil {
+				if len(*req.URLs) == 0 {
+					return nil, &fieldValidationError{Field: "urls", Reason: "must contain a proxy URL"}
+				}
+				urls = *req.URLs
+			}
+			resolvedURL, verr := resolveSinglePoolURL(pURL, urls)
+			if verr != nil {
+				return nil, verr
+			}
+			urlField := "urls[0]"
+			if req.ProxyURL != nil {
+				urlField = "proxyUrl"
+			}
+			if verr := validateProxyPoolURL(resolvedURL, effectiveType, urlField); verr != nil {
+				return nil, verr
+			}
+			updates["proxyUrl"] = resolvedURL
 		}
-		resolvedURL, verr := resolveSinglePoolURL(pURL, urls)
-		if verr != nil {
-			return nil, verr
-		}
-		urlField := "urls[0]"
-		if req.ProxyURL != nil {
-			urlField = "proxyUrl"
-		}
-		if verr := validateProxyPoolURL(resolvedURL, effectiveType, urlField); verr != nil {
-			return nil, verr
-		}
-		updates["proxyUrl"] = resolvedURL
 	} else if req.Type != nil && existing != nil && existing.NextURL() != "" {
 		if verr := validateProxyPoolURL(existing.NextURL(), effectiveType, "type"); verr != nil {
 			return nil, verr
