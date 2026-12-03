@@ -29,7 +29,7 @@ type comboAvailability struct {
 
 func (h *ChatHandler) loadComboAvailability(ctx context.Context) *comboAvailability {
 	avail := &comboAvailability{
-		disabled: h.disabledModelIndex(),
+		disabled: h.disabledModelIndex(ctx),
 	}
 	if h.Repo == nil {
 		return avail
@@ -37,7 +37,7 @@ func (h *ChatHandler) loadComboAvailability(ctx context.Context) *comboAvailabil
 	if status, err := h.Repo.ProviderActiveStatus(ctx); err == nil {
 		avail.providerActive = status
 	}
-	if prefixMap, err := h.Repo.GetProviderNodePrefixMap(); err == nil && len(prefixMap) > 0 {
+	if prefixMap, err := h.Repo.ProviderNodePrefixMapForRequest(ctx); err == nil && len(prefixMap) > 0 {
 		avail.nodeIDToPrefix = prefixMap
 		avail.prefixToNodeID = make(map[string]string, len(prefixMap))
 		for nodeID, prefix := range prefixMap {

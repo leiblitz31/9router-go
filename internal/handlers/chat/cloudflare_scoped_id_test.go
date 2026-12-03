@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"testing"
 
 	"9router/proxy/internal/db"
@@ -59,7 +60,7 @@ func TestResolveModel_CloudflareScopedID(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			info, err := handler.resolveModel(tt.input)
+			info, err := handler.resolveModel(context.Background(), tt.input)
 			if err != nil {
 				t.Fatalf("resolveModel(%q): %v", tt.input, err)
 			}

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"net"
 	"net/url"
 	"strings"
@@ -13,11 +14,11 @@ import (
 // same way a registry provider flagged LocalByDesign does. Anything else —
 // a private LAN address, a Tailscale address, a public host, a missing row,
 // or a malformed URL — stays blocked: this is loopback-only, fail-closed.
-func (h *ChatHandler) isLoopbackCustomNode(provider string) bool {
+func (h *ChatHandler) isLoopbackCustomNode(ctx context.Context, provider string) bool {
 	if h == nil || h.Repo == nil || provider == "" {
 		return false
 	}
-	if _, data, err := h.Repo.GetProviderNodeByPrefix(provider); err == nil && data != nil && isLoopbackBaseURL(data.BaseURL) {
+	if _, data, err := h.Repo.ProviderNodeByPrefixForRequest(ctx, provider); err == nil && data != nil && isLoopbackBaseURL(data.BaseURL) {
 		return true
 	}
 	if _, data, err := h.Repo.GetProviderNodeByID(provider); err == nil && data != nil && isLoopbackBaseURL(data.BaseURL) {

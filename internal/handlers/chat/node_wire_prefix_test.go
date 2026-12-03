@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"testing"
 
 	"9router/proxy/internal/db"
@@ -41,7 +42,7 @@ func TestWireModelForNode(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := h.wireModelForNode(tt.provider, tt.model); got != tt.want {
+			if got := h.wireModelForNode(context.Background(), tt.provider, tt.model); got != tt.want {
 				t.Errorf("wireModelForNode(%q, %q) = %q, want %q", tt.provider, tt.model, got, tt.want)
 			}
 		})

@@ -55,6 +55,7 @@
     type SuggestedModel
   } from './types'
   import { isBannedConnection, appealUrl } from '../../lib/ban'
+  import { planLabel } from '../../lib/planBadge'
   import { proxyBadgeInfo } from './proxyBadge'
   import AutoPingScheduleModal, { type AutoPingSave } from '../quota/AutoPingScheduleModal.svelte'
   import type { NormalizedPingSchedule } from '../quota/pingSchedule'
@@ -180,7 +181,7 @@
           : 'API Key'
   )
   let isDeviceOAuth = $derived(
-    providerId === 'qoder' || providerId === 'kilocode' || providerId === 'grok-cli' ||
+    providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team' || providerId === 'kilocode' || providerId === 'grok-cli' ||
     providerId === 'github' || providerId === 'kiro' || providerId === 'kimi' ||
     providerId === 'kimi-coding' || providerId === 'codebuddy-cn' || providerId === 'codebuddy-intl' ||
     providerId === 'minimax-code' || providerId === 'minimax-code-global' || providerId === 'muse' ||
@@ -3500,7 +3501,7 @@
   let canListLiveModels = $derived(
     providerId.startsWith('openai-compatible-') ||
       isCompatibleNode ||
-      ['antigravity', 'gemini-cli', 'cline', 'clinepass', 'qoder', 'qoder-cn', 'zed', 'claude', 'anthropic'].includes(providerId) ||
+      ['antigravity', 'gemini-cli', 'cline', 'clinepass', 'qoder', 'qoder-cn', 'qoder-team', 'zed', 'claude', 'anthropic'].includes(providerId) ||
       ModelsListURLs.has(providerId)
   )
 
@@ -4564,6 +4565,22 @@
                       <span class="inline-flex items-center gap-1.5 rounded-full font-semibold bg-surface-2 text-text-muted px-2 py-0.5 text-[10px]">
                         {conn.authType === 'oauth' ? 'OAuth' : 'API Key'}
                       </span>
+                      <!-- Codex plan badge: display-only, the resolved tier the
+                           router ranks on (token claim first, stored value
+                           second). Absent when the tier is unknown — the badge
+                           never guesses. -->
+                      {#if providerId === 'codex'}
+                        {@const codexPlan = planLabel(typeof specificData?.chatgptPlanType === 'string' ? specificData.chatgptPlanType : null)}
+                        {#if codexPlan}
+                          <span
+                            data-codex-plan-badge
+                            class="inline-flex items-center gap-1 rounded-full font-semibold px-2 py-0.5 text-[10px] bg-brand-500/10 text-brand-600 dark:text-brand-400 border border-brand-500/25"
+                            title="ChatGPT plan this connection is seated on"
+                          >
+                            {codexPlan}
+                          </span>
+                        {/if}
+                      {/if}
                       <!-- Freebuff Session status badge -->
                       {#if isFreebuff}
                         {@const fbSess = freebuffSessions[conn.id]}
@@ -5517,7 +5534,7 @@
         Add Model
       </button>
 
-      {#if (providerId === 'cline' || providerId === 'clinepass' || providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'commandcode' || providerId === 'commandcode-goat' || providerId === 'vercel-ai-gateway' || providerId === 'chutes' || providerId === 'nvidia' || providerId === 'ollama' || providerId === 'openrouter') && providerConnections.some((c) => c.isActive !== 0)}
+      {#if (providerId === 'cline' || providerId === 'clinepass' || providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team' || providerId === 'commandcode' || providerId === 'commandcode-goat' || providerId === 'vercel-ai-gateway' || providerId === 'chutes' || providerId === 'nvidia' || providerId === 'ollama' || providerId === 'openrouter') && providerConnections.some((c) => c.isActive !== 0)}
         <button
           type="button"
           onclick={handleImportLiveCatalogModels}
@@ -5529,7 +5546,7 @@
           </span>
           {isImportingLiveCatalogModels
             ? 'Fetching...'
-            : providerId === 'qoder' || providerId === 'qoder-cn'
+            : providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'qoder-team'
               ? 'Fetch Qoder Models'
               : 'Import from /models'}
         </button>

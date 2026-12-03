@@ -300,10 +300,31 @@ func noteRefusedReplay(err error) {
 // quota is accounted per key, so sessions are never swapped. On the free
 // lane the router owns the session, so rotation is always armed.
 //
-// Deliberately one rotation, like the refusal retry above: if the fresh
-// session also answers 429, the limit is not the session's (an egress-wide
-// budget or a genuine rate limit) and the caller's fallback machinery owns
-// the advance.
+//   - Transient load shedding. The lane answers 429 "The inference service is
+//     overloaded. Please try again later." once it is busy, and the official CLI
+//     retries that rather than surfacing it. Only that wording is retried, so a
+//     quota 429 (FreeUsageLimitError) is reported without delay.
+//   - A spent session. The free tier accounts its quota per upstream session,
+//     and the official CLI recovers a spent session the same way it starts
+//     every conversation: with a freshly minted session id and a fresh budget.
+//     Every router-minted stable session carries a rotation hook, including a
+//     brand-new one: a first request that answers 429 is replayed once on a
+//     fresh session instead of being reported with no recovery. Only a
+//     client-supplied session travels as rotate == nil: it identifies the
+//     caller's own conversation upstream and is never swapped behind its back.
+//     When the replay answers 429 again, the log names the verdict as an
+//     egress quota (wait for the reset or change IP) rather than another
+//     session verdict.
+//
+// A 403 or a non-overload 429 means upstream spent or flagged the session the
+// request traveled on (#5559). drop() removes that id from the stable-session
+// cache, so the next request mints a fresh one instead of reusing the spent id
+// until restart.
+//
+// Each recovery is bounded: the overload backoff covers openCodeOverloadAttempts
+// attempts total, and the session rotation runs once. A replay still shedding
+// after that budget, or a fresh session that also answers 429, is the caller's
+// fallback machinery to advance, not another loop here.
 func forwardOpenCodeRotating(ctx context.Context, send, sendDirect func() (*http.Response, error), rotate, drop func()) (*http.Response, error) {
 	for attempt := 1; ; attempt++ {
 		resp, err := forwardOpenCode(ctx, send, sendDirect)
@@ -327,9 +348,26 @@ func forwardOpenCodeRotating(ctx context.Context, send, sendDirect func() (*http
 			continue
 		}
 		if rotate != nil && isOpencodeUsageLimit(ue) {
-			log.Warn("opencode", "free session budget spent, rotating session and replaying once")
+			log.Warn("opencode", "free session budget spent, rotating session and replaying once", "attempt", attempt)
 			rotate()
-			return forwardOpenCode(ctx, send, sendDirect)
+			replayResp, replayErr := forwardOpenCode(ctx, send, sendDirect)
+			if replayErr == nil {
+				log.Info("opencode", "free session rotation recovered the request", "attempt", attempt)
+				return replayResp, nil
+			}
+			// A fresh session was refused too. Upstream accounts the free
+			// allowance per egress as well as per session, so name which one
+			// this is: "session" invites another rotation that cannot help,
+			// "egress" tells the operator to wait for the reset or change IP.
+			var replayUE *proxy.UpstreamError
+			if errors.As(replayErr, &replayUE) && isOpencodeUsageLimit(replayUE) {
+				log.Warn("opencode", "free egress quota exhausted; a fresh session was also refused",
+					"class", "egress_quota", "status", replayUE.StatusCode, "attempt", attempt)
+			} else {
+				log.Warn("opencode", "free session rotation replay failed",
+					"class", "replay_failed", "attempt", attempt)
+			}
+			return nil, replayErr
 		}
 		return nil, err
 	}

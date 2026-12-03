@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"fmt"
 	"io"
@@ -100,7 +101,7 @@ func TestTailOnlyCursorBodyShortSession(t *testing.T) {
 func TestResolveModelCursorAuto(t *testing.T) {
 	h := NewChatHandler(nil)
 	for _, model := range []string{"cursor/default", "cursor/auto"} {
-		info, err := h.ResolveModel(model)
+		info, err := h.ResolveModel(context.Background(), model)
 		if err != nil {
 			t.Fatalf("%s: %v", model, err)
 		}
@@ -111,7 +112,7 @@ func TestResolveModelCursorAuto(t *testing.T) {
 			t.Errorf("%s forwarded literally: %q", model, info.Model)
 		}
 	}
-	info, err := h.ResolveModel("cursor/claude-4.5-sonnet")
+	info, err := h.ResolveModel(context.Background(), "cursor/claude-4.5-sonnet")
 	if err != nil || info.Model != "claude-4.5-sonnet" {
 		t.Errorf("concrete id must pass through, got %+v, %v", info, err)
 	}

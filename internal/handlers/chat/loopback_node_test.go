@@ -1,6 +1,9 @@
 package chat
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestIsLoopbackBaseURL(t *testing.T) {
 	cases := []struct {
@@ -33,14 +36,14 @@ func TestIsLoopbackBaseURL(t *testing.T) {
 
 func TestIsLoopbackCustomNodeNilGuards(t *testing.T) {
 	var h *ChatHandler
-	if h.isLoopbackCustomNode("cb") {
+	if h.isLoopbackCustomNode(context.Background(), "cb") {
 		t.Error("nil handler must not report a loopback node")
 	}
 	h = &ChatHandler{}
-	if h.isLoopbackCustomNode("cb") {
+	if h.isLoopbackCustomNode(context.Background(), "cb") {
 		t.Error("nil repo must not report a loopback node")
 	}
-	if h.isLoopbackCustomNode("") {
+	if h.isLoopbackCustomNode(context.Background(), "") {
 		t.Error("empty provider must not report a loopback node")
 	}
 }

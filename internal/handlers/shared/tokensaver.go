@@ -39,6 +39,9 @@ type TokenSaverConfig struct {
 	injectionGuardEnabled   bool
 	reaAllowEnabled         bool
 	toolDedupEnabled        bool
+	compactEnabled          bool
+	safeCleanupEnabled      bool
+	promptCacheEnabled      bool
 	semanticCacheEnabled    bool
 	semanticCacheTTL        int
 	semanticCacheMaxEntries int
@@ -92,7 +95,10 @@ func NewTokenSaverConfig(rtk, caveman, ponytail bool) *TokenSaverConfig {
 		// Off by default: replacing a repeated tool result with a reference
 		// rewrites request content, so it waits for the operator to switch it on,
 		// like headroom and the semantic cache.
-		toolDedupEnabled: false,
+		toolDedupEnabled:   false,
+		compactEnabled:     false,
+		safeCleanupEnabled: false,
+		promptCacheEnabled: false,
 		// Off by default. The URL is a default the panel fills in, not a
 		// decision, so it starts "not configured" and stays that way until an
 		// operator turns headroomEnabled on.
@@ -405,7 +411,10 @@ func (c *TokenSaverConfig) UpdateFromSettings(s *db.SettingsData) {
 	c.systemPromptSuffix = s.SystemPromptSuffix
 	c.reaAllowEnabled = s.ReaAllowEnabled
 	c.toolDedupEnabled = s.ToolDedupEnabled
+	c.compactEnabled = s.CompactEnabled
+	c.safeCleanupEnabled = s.SafeCleanupEnabled
 	c.semanticCacheEnabled = s.SemanticCacheEnabled
+	c.promptCacheEnabled = s.PromptCacheEnabled
 	if s.SemanticCacheTTL > 0 {
 		c.semanticCacheTTL = s.SemanticCacheTTL
 	}
@@ -449,6 +458,52 @@ func (c *TokenSaverConfig) SetDedup(v bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.toolDedupEnabled = v
+}
+
+// CompactEnabled reports whether context compaction by model budget is on.
+func (c *TokenSaverConfig) CompactEnabled() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.compactEnabled
+}
+
+// SetCompact toggles context compaction by model budget.
+func (c *TokenSaverConfig) SetCompact(v bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.compactEnabled = v
+}
+
+// SafeCleanupEnabled reports whether the lossless whitespace fold and
+// duplicate-system-message cleanup is on.
+func (c *TokenSaverConfig) SafeCleanupEnabled() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.safeCleanupEnabled
+}
+
+// SetSafeCleanup toggles the safe deterministic cleanup stage.
+func (c *TokenSaverConfig) SetSafeCleanup(v bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.safeCleanupEnabled = v
+}
+
+// PromptCacheEnabled reports whether the exact-match response cache is armed.
+// It is deliberately independent of SemanticCacheEnabled: an operator who
+// wants byte-identical answers replayed without a provider call should not
+// have to accept similarity matching to get it.
+func (c *TokenSaverConfig) PromptCacheEnabled() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.promptCacheEnabled
+}
+
+// SetPromptCache toggles the exact-match response cache.
+func (c *TokenSaverConfig) SetPromptCache(v bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.promptCacheEnabled = v
 }
 
 // ClaudeCacheTTL returns the head-anchor prompt-cache window for Claude

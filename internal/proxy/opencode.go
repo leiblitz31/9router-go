@@ -157,9 +157,10 @@ func ExpireStableOpenCodeSession(key, id string) bool {
 	return true
 }
 
-// StableOpenCodeSessionEstablished reports whether key still holds id and that
-// session has already served a request. A freshly minted session's 429 is an
-// egress-IP refusal rather than a spent budget, so no rotation is attempted.
+// StableOpenCodeSessionEstablished reports whether key currently holds id and
+// has already been reused across more than one request. It remains useful to
+// tests that pin the mint → establish → expire → re-mint lifecycle; rotation
+// itself no longer consults it (see opencodeSessionRotation).
 func StableOpenCodeSessionEstablished(key, id string) bool {
 	if key == "" || id == "" {
 		return false

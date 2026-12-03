@@ -733,6 +733,7 @@ export function parseQuotaData(provider: string, data: unknown): NormalizedQuota
 
       case 'qoder':
       case 'qoder-cn':
+      case 'qoder-team':
         if (d.quotas) {
           Object.entries(d.quotas).forEach(([quotaType, quota]) => {
             // Skip any zero-total bucket: `personal_standard` accounts report

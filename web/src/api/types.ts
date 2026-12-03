@@ -39,6 +39,8 @@ export interface ProviderConnection {
   mediaEnabled?: boolean
   isMediaActive?: boolean
   disabledKinds?: string[]
+  /** Operator flag: keep serving while the account-scoped rate-limit cooldown is active. */
+  ignoreRateLimit?: boolean
   providerSpecificData?: {
     assignedModel?: string | null
     disabledKinds?: string[]
@@ -342,6 +344,18 @@ export interface Settings {
   rtkRawRetention?: 'never' | 'failures' | 'always' | string
   /** Folds a tool result that repeats an identical earlier one in the same conversation. */
   toolDedupEnabled?: boolean
+  /**
+   * Context compaction: folds tool outputs behind the protected head and tail
+   * of the conversation into head/tail stubs once the request outgrows the
+   * serving model's context budget.
+   */
+  compactEnabled?: boolean
+  /**
+   * Safe deterministic cleanup: merges blank-line runs and strips trailing
+   * line whitespace (fenced code stays byte-identical) and drops a later
+   * system/developer message equal to an earlier one.
+   */
+  safeCleanupEnabled?: boolean
   cavemanEnabled?: boolean
   cavemanMode?: 'simple' | 'advance' | string
   cavemanLevel?: string
@@ -364,6 +378,12 @@ export interface Settings {
   /** MiniMax Code daily check-in (每日签到). */
   minimaxCheckin?: boolean
   semanticCacheEnabled?: boolean
+  /**
+   * Exact-match response cache: a byte-identical request is answered from the
+   * gateway without a provider call. Independent of the semantic cache — no
+   * similarity matching, only identity.
+   */
+  promptCacheEnabled?: boolean
   semanticCacheTTL?: number
   // Prompt-cache window 9router pins on Claude head anchors: "5m" (default) or "1h".
   claudeCacheTtl?: '5m' | '1h'
@@ -400,6 +420,13 @@ export interface Settings {
   outboundProxyUrl?: string
   outboundNoProxy?: string
   providerStrategies?: Record<string, ProviderStrategyConfig>
+  /**
+   * Codex plan order: rank eligible Codex connections by the operator's tier
+   * list before the manual `priority` order. Off by default; the stored
+   * priority rows are never rewritten (internal/handlers/chat/codex_plan_order.go).
+   */
+  codexPlanOrderEnabled?: boolean
+  codexPlanOrderTiers?: string[]
   /**
    * Sidebar layout: the entry ids the operator hid, and the arrangement they
    * moved the entries into. The canonical id list lives in web/src/lib/nav.ts;
@@ -684,6 +711,8 @@ export interface CreateConnectionPayload {
   testStatus?: 'active' | 'unknown' | string
   proxyPoolId?: string | null
   defaultModel?: string
+  /** Operator flag: keep serving while the rate-limit cooldown is active. */
+  ignoreRateLimit?: boolean
   providerSpecificData?: Record<string, unknown>
 }
 
@@ -825,6 +854,8 @@ export interface ConnectionQuotaInfo {
 
 export interface ConnectionUsageResponse {
   plan?: string
+  /** Server's own flag: the provider cannot separate the seats behind this label. */
+  planAmbiguous?: boolean
   message?: string
   quotas?: Record<string, ConnectionQuotaInfo> | ConnectionQuotaInfo[]
   error?: string
@@ -1370,4 +1401,24 @@ export interface DoHDefaults {
   poolName: string
   resolvers: string[]
   aliases: Record<string, string>
+}
+
+// One live agent-skills search hit. Mirrors dashboard.SkillSearchResult; only
+// the fields the dashboard renders are passed through from GitHub.
+export interface SkillSearchHit {
+  name: string
+  fullName: string
+  description: string
+  url: string
+  stars: number
+  owner: string
+  avatar: string
+}
+
+// One curated cold-start entry of the agent-skills featured list.
+export interface FeaturedSkill {
+  name: string
+  repo: string
+  why: string
+  install: string
 }
