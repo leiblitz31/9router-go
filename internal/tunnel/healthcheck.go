@@ -6,6 +6,7 @@ import (
 	net "net"
 	"net/http"
 	neturl "net/url"
+	"strings"
 	"time"
 
 	"9router/proxy/internal/log"
@@ -32,23 +33,29 @@ const (
 // reads as unreachable until that entry expires.
 var publicDNSServers = []string{"1.1.1.1:53", "1.0.0.1:53", "8.8.8.8:53"}
 
-// resolveDNS reports whether hostname answers a public DNS query, trying the
-// public resolvers first and the OS resolver last. A hostname only some
-// resolvers know (a *.ts.net name, say) still resolves through the fallback.
-//
+// resolveDNS reports whether hostname resolves, trying the public resolvers
+// first and the OS resolver last. A hostname only some resolvers know (a
+// *.ts.net name, say) still resolves through the fallback.
+func resolveDNS(ctx context.Context, hostname string) bool {
+	return len(resolveHostAddrs(ctx, hostname)) > 0
+}
+
 // A var so a test can answer it without a resolver: the suite must not depend on
 // the host's DNS, and a resolver that answers every name with a private address
 // turns an "unresolvable" case into a different finding (AGENTS.md §5.C.3).
-var resolveDNS = func(ctx context.Context, hostname string) bool {
+var resolveHostAddrs = func(ctx context.Context, hostname string) []string {
+	if net.ParseIP(hostname) != nil {
+		return []string{hostname}
+	}
 	for _, server := range publicDNSServers {
-		if probeResolver(ctx, server, hostname) {
-			return true
+		if addrs := lookupResolverAddrs(ctx, server, hostname); len(addrs) > 0 {
+			return addrs
 		}
 	}
-	return probeResolver(ctx, "", hostname)
+	return lookupResolverAddrs(ctx, "", hostname)
 }
 
-func probeResolver(ctx context.Context, server, hostname string) bool {
+func lookupResolverAddrs(ctx context.Context, server, hostname string) []string {
 	ctx, cancel := context.WithTimeout(ctx, healthDNS)
 	defer cancel()
 
@@ -66,7 +73,44 @@ func probeResolver(ctx context.Context, server, hostname string) bool {
 	}
 
 	addrs, err := r.LookupHost(ctx, hostname)
-	return err == nil && len(addrs) > 0
+	if err != nil || len(addrs) == 0 {
+		return nil
+	}
+	return addrs
+}
+
+// dialWithPublicDNSFallback resolves external hosts through resolveHostAddrs
+// before dialling so HTTP probes and worker registration keep working when the
+// process default resolver is unconfigured (such as Android without /etc/resolv.conf)
+// or holds stale negative cache entries.
+func dialWithPublicDNSFallback(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || net.ParseIP(host) != nil || strings.EqualFold(host, "localhost") {
+		return d.DialContext(ctx, network, addr)
+	}
+	addrs := resolveHostAddrs(ctx, host)
+	if len(addrs) == 0 {
+		return d.DialContext(ctx, network, addr)
+	}
+	var lastErr error
+	for _, ip := range addrs {
+		conn, dialErr := d.DialContext(ctx, network, net.JoinHostPort(ip, port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		lastErr = dialErr
+	}
+	return nil, lastErr
+}
+
+func newPublicDNSTransport() *http.Transport {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr := base.Clone()
+		tr.DialContext = dialWithPublicDNSFallback
+		return tr
+	}
+	return &http.Transport{DialContext: dialWithPublicDNSFallback}
 }
 
 // hostFromURL extracts the hostname a probe should resolve. It is a helper
@@ -162,7 +206,8 @@ func probePath(ctx context.Context, baseURL, path string) bool {
 // healthClient is shared so repeated probes reuse connections instead of
 // paying a TCP handshake per tick.
 var healthClient = &http.Client{
-	Timeout: healthFetch,
+	Timeout:   healthFetch,
+	Transport: newPublicDNSTransport(),
 	// A tunnel URL redirects once at most; following it is correct here
 	// because the redirect target is still the operator's own gateway.
 	CheckRedirect: func(*http.Request, []*http.Request) error { return nil },

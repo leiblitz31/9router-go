@@ -30,7 +30,7 @@ func devinTestRequest(t *testing.T, body string, stream bool) *Request {
 	t.Helper()
 	return &Request{
 		Ctx:      t.Context(),
-		Config:   &providers.ProviderConfig{ProviderID: "devin-cli", NoAuth: true},
+		Config:   &providers.ProviderConfig{NoAuth: true},
 		Body:     []byte(body),
 		IsStream: stream,
 	}

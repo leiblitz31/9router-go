@@ -1057,9 +1057,9 @@ func TestDiagnoseHostnameRejectsUnresolvable(t *testing.T) {
 	// all the same: a host resolver that answers every name (this one maps them
 	// into benchmark space) would otherwise decide the finding instead of the
 	// code under test.
-	prev := resolveDNS
-	resolveDNS = func(context.Context, string) bool { return false }
-	t.Cleanup(func() { resolveDNS = prev })
+	prev := resolveHostAddrs
+	resolveHostAddrs = func(context.Context, string) []string { return nil }
+	t.Cleanup(func() { resolveHostAddrs = prev })
 
 	got := diagnoseHostname(context.Background(), "https://no-such-host.invalid")
 	if got == "" {
@@ -1515,7 +1515,9 @@ func TestEnableRejectsConcurrentStart(t *testing.T) {
 		svc.mu.Unlock()
 	})
 
-	if _, err := Enable(context.Background(), Options{}); err == nil {
-		t.Fatal("Enable() during an in-flight start = nil error, want a rejection")
+	// The dashboard maps this exact sentinel to 409; a plain error would be a
+	// 500 again, which is what made a retry storm look like a crash.
+	if _, err := Enable(context.Background(), Options{}); !errors.Is(err, ErrSpawnInProgress) {
+		t.Fatalf("Enable() during an in-flight start = %v, want ErrSpawnInProgress", err)
 	}
 }
