@@ -3,6 +3,7 @@ export type ActiveTab =
   | 'endpoint'
   | 'playground'
   | 'connections'
+  | 'models'
   | 'combos'
   | 'analytics'
   | 'quota'
@@ -37,6 +38,7 @@ export const TAB_ROUTES: Record<ActiveTab, string> = {
   endpoint: '/dashboard/endpoint',
   playground: '/dashboard/playground',
   connections: '/dashboard/providers',
+  models: '/dashboard/models',
   combos: '/dashboard/combos',
   analytics: '/dashboard/usage',
   quota: '/dashboard/quota',
@@ -82,6 +84,10 @@ const ROUTE_TO_TAB: Record<string, ActiveTab> = {
   '/dashboard/connections': 'connections',
   '/providers': 'connections',
   '/connections': 'connections',
+
+  // models — which catalogue entries /v1/models publishes
+  '/dashboard/models': 'models',
+  '/models': 'models',
 
   // combos
   '/dashboard/combos': 'combos',

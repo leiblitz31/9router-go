@@ -61,48 +61,38 @@ func TestClassifyErrorForProvider_CbaiAliasResolves(t *testing.T) {
 	}
 }
 
-// An account-level risk-control block (11140 "request illegal" plus a
-// restricted display message) does not clear on a short cooldown, and re-picking
-// the banned credential every two minutes is what inflates the block. The
-// canonical wording the executor emits decides it, because 11140 also carries
-// ordinary model throttling.
-func TestClassifyErrorForProvider_CodebuddyIntlAccountBan(t *testing.T) {
-	msg := `CodeBuddy Intl account restricted upstream (11140 "request illegal"): Your account has been restricted due to unusual activity.`
-	want := 2 * 60 * 60 * 1000
-	for _, level := range []int{0, 3, BackoffConfig.MaxLevel} {
-		cls := ClassifyErrorForProvider(403, msg, level, "codebuddy-intl")
-		if !cls.ShouldFallback || cls.CooldownMs != want {
-			t.Errorf("level %d classified %+v, want fallback with a 2h cooldown", level, cls)
-		}
-	}
-
-	// The phrase is intl-only, and a plain 403 elsewhere keeps the generic
-	// two-minute rule.
-	if cls := ClassifyErrorForProvider(403, msg, 0, "openai"); cls.CooldownMs != cooldownLong {
-		t.Errorf("openai classified %+v, want the generic 403 cooldown (%dms)", cls, cooldownLong)
-	}
-	if cls := ClassifyErrorForProvider(403, msg, 0, "codebuddy-cn"); cls.CooldownMs == want {
-		t.Errorf("codebuddy-cn took the intl ban cooldown: %+v", cls)
-	}
-
-	// Throttling worded without the ban phrase must stay on backoff, never 2h.
-	throttle := "CodeBuddy rate limit: The model provider is rate-limiting requests."
-	if cls := ClassifyErrorForProvider(429, throttle, 0, "codebuddy-intl"); cls.CooldownMs == want {
-		t.Errorf("throttling took the ban cooldown: %+v", cls)
+// CodeBuddy's codes are its own vocabulary, so they are read on the CodeBuddy
+// lanes only. The unscoped reading they had before the provider split parked
+// unrelated accounts: "11158" is a bare number, and a body quoting it was
+// enough to park any provider's connection for two minutes.
+func TestClassifyError_CodebuddyCodes(t *testing.T) {
+	for _, provider := range []string{"codebuddy-cn", "codebuddy-intl", "cbcn", "cbai"} {
+		t.Run(provider, func(t *testing.T) {
+			cls1 := ClassifyErrorForProvider(400, "11158: model_not_in_plan", 0, provider)
+			if !cls1.ShouldFallback {
+				t.Error("expected fallback for 11158")
+			}
+			cls2 := ClassifyErrorForProvider(400, "14018: credits exhausted", 0, provider)
+			if !cls2.ShouldFallback || cls2.CooldownMs != cooldownLong {
+				t.Errorf("14018 classified %+v, want cooldownLong", cls2)
+			}
+			cls3 := ClassifyErrorForProvider(400, "11140: account has been restricted due to unusual activity", 0, provider)
+			if !cls3.ShouldFallback || cls3.CooldownMs != cooldownAddressRefused {
+				t.Errorf("11140 classified %+v, want cooldownAddressRefused", cls3)
+			}
+		})
 	}
 }
 
-func TestClassifyError_CodebuddyCodes(t *testing.T) {
-	cls1 := ClassifyError(400, "11158: model_not_in_plan", 0)
-	if !cls1.ShouldFallback {
-		t.Error("expected fallback for 11158")
-	}
-	cls2 := ClassifyError(400, "14018: credits exhausted", 0)
-	if !cls2.ShouldFallback || cls2.CooldownMs != cooldownLong {
-		t.Errorf("14018 classified %+v, want cooldownLong", cls2)
-	}
-	cls3 := ClassifyError(400, "11140: account has been restricted due to unusual activity", 0)
-	if !cls3.ShouldFallback || cls3.CooldownMs != cooldownAddressRefused {
-		t.Errorf("11140 classified %+v, want cooldownAddressRefused", cls3)
+// The same codes elsewhere are somebody else's prose: they must not park an
+// account that has nothing to do with CodeBuddy.
+func TestClassifyError_CodebuddyCodesStayOffOtherProviders(t *testing.T) {
+	for _, provider := range []string{"openai", "kiro", "gemini", ""} {
+		for _, code := range []string{"11158: model_not_in_plan", "14018: credits exhausted", "11140: account has been restricted due to unusual activity"} {
+			cls := ClassifyErrorForProvider(400, code, 0, provider)
+			if cls.ShouldFallback {
+				t.Errorf("provider %q classified CodeBuddy's %q as %+v, want request-scoped", provider, code, cls)
+			}
+		}
 	}
 }

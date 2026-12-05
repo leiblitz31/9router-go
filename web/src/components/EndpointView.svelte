@@ -34,9 +34,9 @@
   import {
     applyBuyerPreset,
     BUYER_PRESETS,
-    DEFAULT_BUYER_PRESET_ID,
+    NO_PRESET_ID,
   } from './keys/buyerKeyPresets'
-  import { api, type APIKey, type Settings, type TunnelStatusResponse } from '../api/client'
+  import { api, ApiError, type APIKey, type Settings, type TunnelStatusResponse } from '../api/client'
   import { parseTokenAmount } from '../lib/tokenUnits'
   import type { ActiveTab } from '../lib/router'
   interface Props {
@@ -90,6 +90,9 @@
   let tunnelEnabled = $state(false)
   let tunnelRunning = $state(false)
   let tunnelReachable = $state(false)
+  // A start is running server-side (up to 90s). Any Start/Restart press while
+  // this is true is rejected with 409, so the controls are disabled instead.
+  let tunnelStarting = $state(false)
   let tunnelEverReachable = $state(false)
   let tunnelMissCount = 0
   let tunnelUrl = $state('')
@@ -214,10 +217,12 @@
   let newKeyContextLimit = $state('')
   let isSubmittingKey = $state(false)
   let newlyCreatedKey = $state<string | null>(null)
-  // The buyer preset chosen in the create dialog. Selecting one pre-fills the
-  // policy the key gets issued with; the fields stay editable afterwards in the
-  // key's policy modal, so this is a starting point rather than a lock.
-  let createKeyPreset = $state<string>(DEFAULT_BUYER_PRESET_ID)
+  // The buyer preset chosen in the create dialog. Plain is the default: a
+  // normal key must not inherit a resale preset's allowlist, spend cap or
+  // expiry just because the dialog opened. Selecting a preset pre-fills the
+  // policy the key gets issued with; the fields stay editable afterwards in
+  // the key's policy modal, so this is a starting point rather than a lock.
+  let createKeyPreset = $state<string>(NO_PRESET_ID)
   // Bulk-create state. The pasted block is planned (not created) on every
   // keystroke so the preview counts what will happen before anything is sent,
   // and the results are held so the download and the success dialog can show
@@ -334,6 +339,7 @@
       tunnelPreviousUrl = status.tunnel.previousUrl || ''
       tunnelRotatedAt = status.tunnel.rotatedAt || ''
       tunnelConnectionState = status.tunnel.state || ''
+      tunnelStarting = !!status.tunnel.reconnecting
       currentTunnelMode = status.tunnel.mode || 'quick'
       // Seed the mapping-service field with what the gateway is actually using.
       // An empty field reads as "nothing configured", which sends the operator
@@ -527,6 +533,7 @@
   // dead is stuck — that last one is what the origin repair fixes, and telling
   // the operator to "wait" would waste their time.
   let tunnelConnectingLabel = $derived.by(() => {
+    if (tunnelStarting) return 'Tunnel start in progress...'
     if (tunnelEverReachable) return 'Tunnel reconnecting...'
     if (tunnelConnectionState === 'connecting' && tunnelRunning) return 'Tunnel connected but not answering — check the origin port'
     return 'Tunnel checking...'
@@ -688,6 +695,10 @@
   // looking at the change they made, so a second modal only adds a layer
   // between them and the button they need.
   async function doStartTunnel() {
+    // A second press during the up-to-90-second URL wait is rejected by the
+    // backend with 409, but each attempt still races for the spawn slot and a
+    // click storm is what earns a Cloudflare 429. Guard it here too.
+    if (isTunnelLoading || tunnelStarting) return
     isTunnelLoading = true
     tunnelStatusText = 'Creating tunnel...'
     tunnelError = null
@@ -711,6 +722,7 @@
         return
       }
       if (res.tunnelUrl) {
+        tunnelStarting = false
         tunnelUrl = res.tunnelUrl
         publicUrl = res.publicUrl || ''
         tunnelEnabled = true
@@ -734,7 +746,13 @@
         }
       }
     } catch (err) {
-      tunnelError = err instanceof Error ? err.message : String(err)
+      if (err instanceof ApiError && err.status === 409) {
+        // A start is already running server-side. Not an error to shout
+        // about: mark it and let the status poll report the outcome.
+        tunnelStarting = true
+      } else {
+        tunnelError = err instanceof Error ? err.message : String(err)
+      }
     } finally {
       isTunnelLoading = false
       tunnelStatusText = ''
@@ -888,43 +906,47 @@
         localStorage.setItem('9router_key', res.key)
 
         // POST /api/keys only mints the row — it accepts no policy fields — so a
-        // buyer key is minted and then issued the policy its preset names. Both
-        // calls are awaited and a failure is surfaced, not swallowed: a key that
-        // exists but is unrestricted is worse than a failed create, because the
-        // operator hands a buyer a credential that can spend the whole account.
+        // preset key is minted and then issued the policy its preset names. The
+        // plain default writes neither: its state is exactly what POST leaves
+        // behind. For a preset, both calls are awaited and a failure is surfaced,
+        // not swallowed: a key that exists but is unrestricted is worse than a
+        // failed create, because the operator hands a buyer a credential that can
+        // spend the whole account.
         const draft = applyBuyerPreset(createKeyPreset, newKeyName, new Date())
-        try {
-          // The budget goes first, so a failure in the allowlist write leaves a
-          // capped-but-unrestricted key rather than a restricted key with no
-          // limit — the second is the larger exposure. They cannot be one
-          // request: the policy route's `access` object refuses the wildcard
-          // patterns these presets are built from, so the allowlist goes through
-          // the models route, which speaks the pattern language.
-          await api.updateApiKeyPolicy(res.id, {
-            rateLimitRpm: draft.rateLimitRpm,
-            rateLimitTpm: 0,
-            rateLimitConcurrency: 0,
-            tokenQuota: 0,
-            queueTimeoutMs: 0,
-            expiresAt: draft.expiresAt,
-            metadata: draft.metadata,
-            name: draft.name,
-            limitMicros: draft.limitMicros,
-            limitTokens: draft.limitTokens,
-            budgetPeriod: 'monthly',
-            hardCutoff: draft.hardCutoff,
-          })
-          // An empty allowlist means allow-all, so the full-access preset simply
-          // writes nothing rather than sending a pattern that denies everything.
-          if (draft.models.length > 0) {
-            await api.setApiKeyModels(res.id, draft.models)
+        if (draft.presetId !== NO_PRESET_ID) {
+          try {
+            // The budget goes first, so a failure in the allowlist write leaves a
+            // capped-but-unrestricted key rather than a restricted key with no
+            // limit — the second is the larger exposure. They cannot be one
+            // request: the policy route's `access` object refuses the wildcard
+            // patterns these presets are built from, so the allowlist goes through
+            // the models route, which speaks the pattern language.
+            await api.updateApiKeyPolicy(res.id, {
+              rateLimitRpm: draft.rateLimitRpm,
+              rateLimitTpm: 0,
+              rateLimitConcurrency: 0,
+              tokenQuota: 0,
+              queueTimeoutMs: 0,
+              expiresAt: draft.expiresAt,
+              metadata: draft.metadata,
+              name: draft.name,
+              limitMicros: draft.limitMicros,
+              limitTokens: draft.limitTokens,
+              budgetPeriod: 'monthly',
+              hardCutoff: draft.hardCutoff,
+            })
+            // An empty allowlist means allow-all, so the full-access preset simply
+            // writes nothing rather than sending a pattern that denies everything.
+            if (draft.models.length > 0) {
+              await api.setApiKeyModels(res.id, draft.models)
+            }
+          } catch (err) {
+            alert(
+              `Key created, but its ${BUYER_PRESETS.find((p) => p.id === draft.presetId)?.label ?? draft.presetId} policy could not be applied: ${
+                err instanceof Error ? err.message : String(err)
+              }. Open the key's policy dialog to set the limit before sharing it.`,
+            )
           }
-        } catch (err) {
-          alert(
-            `Key created, but its ${BUYER_PRESETS.find((p) => p.id === draft.presetId)?.label ?? draft.presetId} policy could not be applied: ${
-              err instanceof Error ? err.message : String(err)
-            }. Open the key's policy dialog to set the limit before sharing it.`,
-          )
         }
 
         newKeyName = ''
@@ -1135,7 +1157,7 @@
            whose tunnel is answering slowly, or who just wants a clean connector,
            has no change to make and no way to say so. The gate turned a
            legitimate action into a dead menu item labelled "no changes". -->
-      <MenuItem label="Restart" icon="restart_alt" onSelect={doStartTunnel} />
+      <MenuItem label="Restart" icon="restart_alt" disabled={isTunnelLoading || tunnelStarting} onSelect={doStartTunnel} />
       <MenuItem label="Settings" icon="tune" onSelect={() => openTunnelSettings('cloudflare')} />
       <div class="my-1 border-t border-border-subtle" role="separator"></div>
       <MenuItem
@@ -1145,7 +1167,7 @@
         onSelect={() => (showDisableTunnelModal = true)}
       />
     {:else}
-      <MenuItem label="Enable" icon="shield" onSelect={doStartTunnel} />
+      <MenuItem label="Enable" icon="shield" disabled={isTunnelLoading || tunnelStarting} onSelect={doStartTunnel} />
     {/if}
   </Menu>
 {/snippet}
@@ -1405,9 +1427,9 @@
       </div>
       {#if createKeyTab === 'single'}
       <form onsubmit={handleCreateKey} class="space-y-4">
-        <!-- Buyer preset. The policy fields a resold key needs already exist,
-             but as separate controls in the key's policy dialog; picking one
-             here stamps all of them at mint time. Every field stays editable
+        <!-- Buyer preset. Plain is the default, so a normal key keeps the
+             unrestricted defaults POST /api/keys has always had. A preset
+             stamps every policy field at mint time; the fields stay editable
              afterwards, so this is a starting point, not a lock. -->
         <div class="space-y-1">
           <label for="key-preset-input" class="block text-xs font-semibold text-text-muted">
@@ -1418,12 +1440,14 @@
             bind:value={createKeyPreset}
             class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-sm text-text-main focus:outline-none focus:border-brand-500"
           >
+            <option value={NO_PRESET_ID}>Plain key — no preset</option>
             {#each BUYER_PRESETS as preset (preset.id)}
               <option value={preset.id}>{preset.label}</option>
             {/each}
           </select>
           <p class="text-[11px] text-text-subtle">
-            {BUYER_PRESETS.find((p) => p.id === createKeyPreset)?.description ?? ''}
+            {BUYER_PRESETS.find((p) => p.id === createKeyPreset)?.description ??
+              'No model allowlist, spend cap or expiry. The key can call every model the gateway serves.'}
           </p>
         </div>
         <div class="space-y-1">
@@ -2501,7 +2525,7 @@
               <button
                 type="button"
                 onclick={doStartTunnel}
-                disabled={isTunnelLoading}
+                disabled={isTunnelLoading || tunnelStarting}
                 class="flex-1 py-2 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isTunnelLoading ? 'Restarting…' : 'Restart'}
@@ -2521,7 +2545,7 @@
             <button
               type="button"
               onclick={doStartTunnel}
-              disabled={isTunnelLoading}
+              disabled={isTunnelLoading || tunnelStarting}
               class="w-full py-2 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isTunnelLoading ? 'Starting…' : 'Start Tunnel'}

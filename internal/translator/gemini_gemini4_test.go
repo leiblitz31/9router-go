@@ -89,7 +89,7 @@ func TestNormalizeGeminiContents_Gemini4FunctionResponseLast(t *testing.T) {
 		{Role: "user", Parts: []GeminiPart{fr("tool_a")}},
 		{Role: "user", Parts: []GeminiPart{{Text: "note"}}},
 	}
-	got := NormalizeGeminiContents(contents, "gemini-4-argon")
+	got := NormalizeGeminiContentsForModel(contents, "gemini-4-argon")
 	if len(got) != 1 {
 		t.Fatalf("merged turns = %d, want 1: %+v", len(got), got)
 	}
@@ -111,7 +111,7 @@ func TestNormalizeGeminiContents_Gemini3MergeOrderUnchanged(t *testing.T) {
 		{Role: "user", Parts: []GeminiPart{{Text: "note"}}},
 	}
 	for _, model := range []string{"", "gemini-3.8-flash"} {
-		got := NormalizeGeminiContents(contents, model)
+		got := NormalizeGeminiContentsForModel(contents, model)
 		if len(got) != 1 || len(got[0].Parts) != 2 {
 			t.Fatalf("model %q: %+v", model, got)
 		}
