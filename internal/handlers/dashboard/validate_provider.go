@@ -41,6 +41,16 @@ func validateProviderKey(ctx context.Context, provider string, cfg providers.Pro
 		if provider == "gemini-web" && strings.TrimSpace(apiKey) != "" {
 			return validateGeminiWeb(ctx, apiKey)
 		}
+		// qw-web is the same shape: guest mode needs no credential, but a
+		// pasted token — or a stored `token=` cookie, which carries the
+		// account on its own — is the operator asking to run as an account,
+		// and then "Check" has to tell a working session from a dead one.
+		if provider == "qw-web" {
+			_, hasCookie := psd["qwenCookie"].(string)
+			if strings.TrimSpace(apiKey) != "" || hasCookie {
+				return validateQwenWeb(ctx, apiKey, psd)
+			}
+		}
 		if provider == "opencode" || provider == "opencode-go" {
 			return validateOpencode(ctx, cfg, psd, apiKey)
 		}
@@ -76,8 +86,6 @@ func validateProviderKey(ctx context.Context, provider string, cfg providers.Pro
 		return validateDeepSeekWeb(ctx, apiKey, psd)
 	case "gemini-web":
 		return validateGeminiWeb(ctx, apiKey)
-	case "qw-web":
-		return validateQwenWeb(ctx, apiKey, psd)
 	case "qoder", "qoder-cn", "qoder-team":
 		return validateQoder(ctx, provider, apiKey, psd)
 	case "runcrate":
